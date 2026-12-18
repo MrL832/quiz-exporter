@@ -1,0 +1,44 @@
+name: Update Oak Computing quiz data
+
+# Refreshes data/computing_quizzes.json from the Oak National Academy
+# Curriculum API. Runs on demand and once per school term (the start of the
+# autumn, spring and summer terms).
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 06:00 UTC on the 1st of January, April and September (termly).
+    - cron: "0 6 1 1,4,9 *"
+
+# Needed so the job can push the refreshed data file back to the repository.
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Build data/computing_quizzes.json
+        env:
+          OAK_API_KEY: ${{ secrets.OAK_API_KEY }}
+        run: python build_data.py
+
+      - name: Commit and push if the data changed
+        run: |
+          if [ -z "$(git status --porcelain data/computing_quizzes.json)" ]; then
+            echo "No changes to data/computing_quizzes.json"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/computing_quizzes.json
+          git commit -m "Update Oak Computing quiz data"
+          git push

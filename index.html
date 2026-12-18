@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Oak Computing Quiz Exporter</title>
+<meta name="description" content="Pick Computing topics from the Oak National Academy Curriculum API and export quiz questions as CSV for Blooket and Gimkit." />
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --ink: #1b2430;
+    --muted: #5b6b7c;
+    --line: #dce3ea;
+    --brand: #2f6f4f;
+    --brand-dark: #245740;
+    --accent: #1f6feb;
+    --correct-bg: #e6f4ea;
+    --correct-ink: #1e7a45;
+    --shadow: 0 1px 3px rgba(20, 40, 60, .08), 0 8px 24px rgba(20, 40, 60, .06);
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
+  header.app-head { margin-bottom: 16px; }
+  header.app-head h1 { margin: 0 0 4px; font-size: 1.6rem; letter-spacing: -.01em; }
+  header.app-head p { margin: 0; color: var(--muted); }
+  .banner {
+    display: none;
+    margin: 14px 0;
+    padding: 10px 14px;
+    border: 1px solid #f0d9a8;
+    background: #fdf6e3;
+    color: #7a5b12;
+    border-radius: var(--radius);
+    font-size: .92rem;
+  }
+  .banner.show { display: block; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 18px;
+    margin-bottom: 18px;
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  select, input[type="number"] {
+    appearance: none;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: #fff;
+    color: var(--ink);
+    font-size: 1rem;
+  }
+  select:focus, input:focus, button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .count {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: .92rem;
+    font-variant-numeric: tabular-nums;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: var(--ink);
+    padding: 9px 14px;
+    transition: background .15s, border-color .15s, opacity .15s;
+  }
+  button:hover:not(:disabled) { background: #f0f3f7; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--brand-dark); }
+  button.ghost { background: transparent; }
+  .export-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .export-bar .spacer { flex: 1 1 auto; }
+  .list-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+  .list-head h2 { font-size: 1.05rem; margin: 0; }
+  .list-head .hint { color: var(--muted); font-size: .88rem; }
+  .qlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .qitem {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 12px;
+    background: #fff;
+  }
+  .qitem.sel { border-color: #bcd7c6; background: #fbfdfb; }
+  .qitem input[type="checkbox"] { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--brand); }
+  .qtext { font-weight: 600; margin: 0 0 6px; }
+  .qmeta { color: var(--muted); font-size: .82rem; margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #eef2f6; border: 1px solid var(--line); font-size: .76rem; }
+  .tag.ks { background: #e9f0fb; border-color: #cfe0fb; color: #28508f; }
+  .tag.type { background: #eef7f1; border-color: #cfe8d8; color: #2f6f4f; }
+  .opts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+  .opts li { padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: .92rem; }
+  .opts li.correct { background: var(--correct-bg); border-color: #bfe2cb; color: var(--correct-ink); font-weight: 600; }
+  .opts li.correct::after { content: " ✓"; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; border: 1px dashed var(--line); border-radius: var(--radius); }
+  footer { color: var(--muted); font-size: .82rem; margin-top: 24px; line-height: 1.6; }
+  footer a { color: var(--brand); }
+  @media (max-width: 720px) {
+    .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .opts { grid-template-columns: 1fr; }
+    .count { margin-left: 0; width: 100%; }
+  }
+  @media (max-width: 460px) {
+    .filters { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="app-head">
+    <h1>Oak Computing Quiz Exporter</h1>
+    <p>Pick Computing topics from Oak National Academy and export quiz questions as CSV for Blooket &amp; Gimkit.</p>
+  </header>
+
+  <div id="previewBanner" class="banner" role="status"></div>
+
+  <section class="card" aria-label="Filters">
+    <div class="filters">
+      <div class="field">
+        <label for="keyStage">Key Stage</label>
+        <select id="keyStage"></select>
+      </div>
+      <div class="field">
+        <label for="unit">Unit / Topic</label>
+        <select id="unit"></select>
+      </div>
+      <div class="field">
+        <label for="quizType">Quiz Type</label>
+        <select id="quizType">
+          <option value="all">All</option>
+          <option value="starter">Starter</option>
+          <option value="exit">Exit</option>
+          <option value="other">Other</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="timeLimit">Blooket Time Limit (sec)</label>
+        <input id="timeLimit" type="number" min="5" max="300" step="5" value="20" />
+      </div>
+    </div>
+    <div class="actions">
+      <button id="selectAll" type="button">Select all</button>
+      <button id="clearAll" type="button" class="ghost">Clear</button>
+      <span id="count" class="count">0 of 0 selected</span>
+    </div>
+  </section>
+
+  <section class="card" aria-label="Questions">
+    <div class="list-head">
+      <h2>Questions</h2>
+      <span id="listHint" class="hint"></span>
+    </div>
+    <ul id="questionList" class="qlist"></ul>
+    <div id="emptyState" class="empty" hidden>No questions match these filters.</div>
+  </section>
+
+  <section class="card" aria-label="Export">
+    <div class="export-bar">
+      <button id="exportBlooket" type="button" class="primary">Export Blooket CSV</button>
+      <button id="exportGimkit" type="button" class="primary">Export Gimkit CSV</button>
+      <span class="spacer"></span>
+    </div>
+  </section>
+
+  <footer id="attribution"></footer>
+</div>
+
+<script>
+"use strict";
+
+/* ------------------------------------------------------------------ *
+ * Constants
+ * ------------------------------------------------------------------ */
+const OGL_ATTRIBUTION =
+  "Quiz questions \u00a9 Oak National Academy Limited, licensed under the " +
+  "Open Government Licence v3.0 (OGL v3.0). Source: Oak National Academy " +
+  "Curriculum API (https://open-api.thenational.academy/).";
+
+const DATA_URL = "data/computing_quizzes.json";
+
+/* Realistic sample content used when the data file cannot be loaded
+ * (e.g. previewing locally or opening the page over file://). */
+const SAMPLE_DATA = {
+  generatedAt: null,
+  subject: "computing",
+  attribution: OGL_ATTRIBUTION,
+  count: 3,
+  keyStages: ["ks1", "ks2", "ks3", "ks4"],
+  preview: true,
+  questions: [
+    {
+      keyStage: "ks1",
+      unitSlug: "computing-systems-and-networks",
+      unitTitle: "Computing systems and networks",
+      lessonSlug: "using-a-computer-keyboard",
+      lessonTitle: "Using a computer keyboard",
+      quizType: "starter",
+      question: "Which of these is an input device?",
+      options: ["Keyboard", "Speaker", "Monitor"],
+      correctIndex: 0
+    },
+    {
+      keyStage: "ks3",
+      unitSlug: "computer-systems",
+      unitTitle: "Computer systems",
+      lessonSlug: "the-cpu",
+      lessonTitle: "The central processing unit",
+      quizType: "exit",
+      question: "What does CPU stand for?",
+      options: ["Central Processing Unit", "Computer Personal Unit", "Central Program Utility", "Control Processing Utility"],
+      correctIndex: 0
+    },
+    {
+      keyStage: "ks4",
+      unitSlug: "data-representation",
+      unitTitle: "Data representation",
+      lessonSlug: "binary-to-denary",
+      lessonTitle: "Converting binary to denary",
+      quizType: "starter",
+      question: "What is the denary value of the binary number 1010?",
+      options: ["10", "8", "12", "20"],
+      correctIndex: 0
+    }
+  ]
+};
+
+const KS_LABELS = { ks1: "KS1", ks2: "KS2", ks3: "KS3", ks4: "KS4" };
+const QUIZ_LABELS = { starter: "Starter", exit: "Exit", other: "Other" };
+
+/* ------------------------------------------------------------------ *
+ * State
+ * ------------------------------------------------------------------ */
+let DATA = null;
+let previewMode = false;
+const selected = new Set(); // ids of selected questions
+
+/* ------------------------------------------------------------------ *
+ * Boot
+ * ------------------------------------------------------------------ */
+document.addEventListener("DOMContentLoaded", init);
+
+async function init() {
+  document.getElementById("attribution").innerHTML =
+    "<strong>Attribution:</strong> " + escapeHtml(OGL_ATTRIBUTION);
+
+  await loadData();
+  bindControls();
+  populateKeyStages();
+  populateUnits();
+  document.getElementById("quizType").value = "all";
+  onFilterChange(); // select all shown questions on load, then render
+}
+
+async function loadData() {
+  try {
+    const response = await fetch(DATA_URL, { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const parsed = await response.json();
+    if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+      throw new Error("data file contains no questions");
+    }
+    DATA = parsed;
+    previewMode = false;
+  } catch (err) {
+    DATA = SAMPLE_DATA;
+    previewMode = true;
+    const banner = document.getElementById("previewBanner");
+    banner.textContent =
+      "Preview mode: could not load " + DATA_URL + " (" + err.message +
+      "). Showing " + SAMPLE_DATA.questions.length + " sample Computing questions.";
+    banner.classList.add("show");
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Controls
+ * ------------------------------------------------------------------ */
+function bindControls() {
+  document.getElementById("keyStage").addEventListener("change", onKeyStageChange);
+  document.getElementById("unit").addEventListener("change", onFilterChange);
+  document.getElementById("quizType").addEventListener("change", onFilterChange);
+  document.getElementById("selectAll").addEventListener("click", selectAllShown);
+  document.getElementById("clearAll").addEventListener("click", clearShown);
+  document.getElementById("exportBlooket").addEventListener("click", exportBlooket);
+  document.getElementById("exportGimkit").addEventListener("click", exportGimkit);
+}
+
+function populateKeyStages() {
+  const select = document.getElementById("keyStage");
+  const stages = Array.from(new Set((DATA.keyStages || DATA.questions.map(q => q.keyStage))))
+    .filter(Boolean)
+    .sort();
+  select.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = "all";
+  all.textContent = "All key stages";
+  select.appendChild(all);
+  stages.forEach(function (ks) {
+    const opt = document.createElement("option");
+    opt.value = ks;
+    opt.textContent = KS_LABELS[ks] || ks.toUpperCase();
+    select.appendChild(opt);
+  });
+  select.value = "all";
+}
+
+function populateUnits() {
+  const ksValue = document.getElementById("keyStage").value;
+  const pool = DATA.questions.filter(function (q) {
+    return ksValue === "all" || q.keyStage === ksValue;
+  });
+
+  // Unique units, keyed by unitSlug, labelled by unitTitle.
+  const seen = new Map();
+  pool.forEach(function (q) {
+    const slug = q.unitSlug || q.unitTitle || q.lessonSlug;
+    if (!seen.has(slug)) {
+      seen.set(slug, q.unitTitle || q.unitSlug || q.lessonTitle || "Untitled unit");
+    }
+  });
+
+  const select = document.getElementById("unit");
+  select.innerHTML = "";
+  const all = document.createElement("option");
+  all.value = "all";
+  all.textContent = "All units / topics";
+  select.appendChild(all);
+
+  Array.from(seen.entries())
+    .sort(function (a, b) { return a[1].localeCompare(b[1]); })
+    .forEach(function (entry) {
+      const opt = document.createElement("option");
+      opt.value = entry[0];
+      opt.textContent = entry[1];
+      select.appendChild(opt);
+    });
+  select.value = "all";
+}
+
+function onKeyStageChange() {
+  populateUnits();
+  onFilterChange();
+}
+
+/* Every time the filters change, all currently shown questions are selected. */
+function onFilterChange() {
+  selected.clear();
+  getFiltered().forEach(function (q) { selected.add(q.id); });
+  render();
+}
+
+/* ------------------------------------------------------------------ *
+ * Filtering
+ * ------------------------------------------------------------------ */
+function getFiltered() {
+  const ksValue = document.getElementById("keyStage").value;
+  const unitValue = document.getElementById("unit").value;
+  const quizValue = document.getElementById("quizType").value;
+
+  return DATA.questions
+    .filter(function (q) {
+      if (ksValue !== "all" && q.keyStage !== ksValue) return false;
+      const unitSlug = q.unitSlug || q.unitTitle || q.lessonSlug;
+      if (unitValue !== "all" && unitSlug !== unitValue) return false;
+      if (quizValue !== "all" && q.quizType !== quizValue) return false;
+      return true;
+    })
+    .map(function (q, index) {
+      return Object.assign({}, q, { id: questionId(q, index) });
+    });
+}
+
+function questionId(q, index) {
+  return [
+    q.keyStage || "",
+    q.lessonSlug || q.lessonTitle || "",
+    q.quizType || "",
+    q.question || "",
+    index
+  ].join("|");
+}
+
+/* ------------------------------------------------------------------ *
+ * Rendering
+ * ------------------------------------------------------------------ */
+function render() {
+  const shown = getFiltered();
+  const list = document.getElementById("questionList");
+  list.innerHTML = "";
+
+  const emptyState = document.getElementById("emptyState");
+  emptyState.hidden = shown.length !== 0;
+
+  shown.forEach(function (q) {
+    list.appendChild(buildItem(q));
+  });
+
+  // Drop any selection entries that are no longer visible.
+  const shownIds = new Set(shown.map(function (q) { return q.id; }));
+  Array.from(selected).forEach(function (id) {
+    if (!shownIds.has(id)) selected.delete(id);
+  });
+
+  updateCount(shown);
+  updateListHint(shown);
+  updateExportButtons();
+}
+
+function buildItem(q) {
+  const li = document.createElement("li");
+  li.className = "qitem" + (selected.has(q.id) ? " sel" : "");
+
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = selected.has(q.id);
+  checkbox.setAttribute("aria-label", "Select question");
+  checkbox.addEventListener("change", function () {
+    if (checkbox.checked) selected.add(q.id);
+    else selected.delete(q.id);
+    li.classList.toggle("sel", checkbox.checked);
+    updateCount(getFiltered());
+    updateExportButtons();
+  });
+
+  const body = document.createElement("div");
+  body.className = "qitem-body";
+  body.innerHTML =
+    '<p class="qtext">' + escapeHtml(q.question) + "</p>" +
+    '<p class="qmeta">' +
+      '<span class="tag ks">' + escapeHtml(KS_LABELS[q.keyStage] || q.keyStage || "?") + "</span>" +
+      '<span class="tag">' + escapeHtml(q.unitTitle || q.unitSlug || "Unit not provided") + "</span>" +
+      '<span class="tag">' + escapeHtml(q.lessonTitle || q.lessonSlug || "Lesson not provided") + "</span>" +
+      '<span class="tag type">' + escapeHtml(QUIZ_LABELS[q.quizType] || q.quizType || "Other") + "</span>" +
+    "</p>" +
+    buildOptionsHtml(q);
+
+  li.appendChild(checkbox);
+  li.appendChild(body);
+  return li;
+}
+
+function buildOptionsHtml(q) {
+  const items = q.options.map(function (text, index) {
+    const isCorrect = index === q.correctIndex;
+    return '<li class="' + (isCorrect ? "correct" : "") + '">' + escapeHtml(text) + "</li>";
+  });
+  return '<ul class="opts">' + items.join("") + "</ul>";
+}
+
+function updateCount(shown) {
+  const selectedShown = shown.filter(function (q) { return selected.has(q.id); }).length;
+  document.getElementById("count").textContent =
+    selectedShown + " of " + shown.length + " selected";
+}
+
+function updateListHint(shown) {
+  document.getElementById("listHint").textContent =
+    "showing " + shown.length + " of " + DATA.questions.length + " questions" +
+    (previewMode ? " (sample data)" : "");
+}
+
+function updateExportButtons() {
+  const disabled = getSelected().length === 0;
+  document.getElementById("exportBlooket").disabled = disabled;
+  document.getElementById("exportGimkit").disabled = disabled;
+}
+
+function getSelected() {
+  return getFiltered().filter(function (q) { return selected.has(q.id); });
+}
+
+function selectAllShown() {
+  getFiltered().forEach(function (q) { selected.add(q.id); });
+  render();
+}
+
+function clearShown() {
+  getFiltered().forEach(function (q) { selected.delete(q.id); });
+  render();
+}
+
+/* ------------------------------------------------------------------ *
+ * Deterministic option ordering
+ * ------------------------------------------------------------------ */
+function hashString(value) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < value.length; i++) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* Deterministic shuffle so the correct answer is not always in slot 1, while
+ * keeping exports reproducible between runs. */
+function orderedIndices(q) {
+  const indices = q.options.map(function (_, i) { return i; });
+  const random = mulberry32(hashString(q.id || q.question || ""));
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    const tmp = indices[i];
+    indices[i] = indices[j];
+    indices[j] = tmp;
+  }
+  return indices;
+}
+
+/* ------------------------------------------------------------------ *
+ * CSV export
+ * ------------------------------------------------------------------ */
+function csvCell(value) {
+  let text = value === null || value === undefined ? "" : String(value);
+  text = text.replace(/\r\n|\r|\n/g, " "); // strip embedded newlines in cells
+  if (/[",]/.test(text)) {
+    text = '"' + text.replace(/"/g, '""') + '"'; // RFC 4180 quoting
+  }
+  return text;
+}
+
+function toCsv(rows) {
+  return rows
+    .map(function (row) { return row.map(csvCell).join(","); })
+    .join("\r\n") + "\r\n";
+}
+
+function blooketRows(questions, timeLimit) {
+  const titleRow = ["Blooket Import Template", "", "", "", "", "", "", ""];
+  const headerRow = [
+    "Question #", "Question Text", "Answer 1", "Answer 2",
+    "Answer 3", "Answer 4", "Time Limit (sec)", "Correct Answer(s)"
+  ];
+  const rows = [titleRow, headerRow];
+
+  questions.forEach(function (q, i) {
+    const order = orderedIndices(q);
+    const answers = order.map(function (idx) { return q.options[idx]; });
+    const correctPosition = order.indexOf(q.correctIndex) + 1; // 1-based
+    rows.push([
+      i + 1,
+      q.question,
+      answers[0] || "",
+      answers[1] || "",
+      answers[2] || "",
+      answers[3] || "",
+      timeLimit,
+      correctPosition
+    ]);
+  });
+
+  return rows;
+}
+
+function gimkitRows(questions) {
+  const titleRow = ["Gimkit Import Template", "", "", "", ""];
+  const headerRow = [
+    "Question", "Correct Answer", "Incorrect Answer 1",
+    "Incorrect Answer 2", "Incorrect Answer 3"
+  ];
+  const rows = [titleRow, headerRow];
+
+  questions.forEach(function (q) {
+    const correct = q.options[q.correctIndex] || "";
+    const incorrect = q.options.filter(function (_, idx) { return idx !== q.correctIndex; });
+    rows.push([
+      q.question,
+      correct,
+      incorrect[0] || "",
+      incorrect[1] || "",
+      incorrect[2] || ""
+    ]);
+  });
+
+  return rows;
+}
+
+function exportBlooket() {
+  const questions = getSelected();
+  if (!questions.length) return;
+  const timeLimit = clampTimeLimit(document.getElementById("timeLimit").value);
+  downloadCsv("oak-computing-blooket.csv", toCsv(blooketRows(questions, timeLimit)));
+}
+
+function exportGimkit() {
+  const questions = getSelected();
+  if (!questions.length) return;
+  downloadCsv("oak-computing-gimkit.csv", toCsv(gimkitRows(questions)));
+}
+
+function clampTimeLimit(value) {
+  let n = parseInt(value, 10);
+  if (isNaN(n)) n = 20;
+  return Math.min(300, Math.max(5, n));
+}
+
+function downloadCsv(filename, text) {
+  const blob = new Blob([text], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+/* ------------------------------------------------------------------ *
+ * Utilities
+ * ------------------------------------------------------------------ */
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+</script>
+</body>
+</html>
