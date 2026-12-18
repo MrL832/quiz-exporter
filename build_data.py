@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Build ``data/computing_quizzes.json`` from the Oak National Academy Curriculum API.
+"""Build per-subject quiz data files from the Oak National Academy Curriculum API.
 
 The Oak Curriculum API (https://open-api.thenational.academy/) exposes the same
-quiz content that powers Oak's lessons. This script pulls the Computing questions
-for key stages 1-4, keeps only the questions that can be exported cleanly to
-Blooket / Gimkit (single-answer, text-only, multiple choice) and writes a single
-JSON file that the static front end (``index.html``) reads.
+quiz content that powers Oak's lessons. This script pulls the questions for the
+supported subjects (Computing and Geography) across key stages 1-4, keeps only
+the questions that can be exported cleanly to Blooket / Gimkit (single-answer,
+text-only, multiple choice) and writes one JSON file per subject plus a small
+manifest that the static front end (``index.html``) reads.
+
+Outputs (all under ``data/``):
+  * ``computing_quizzes.json``
+  * ``geography_quizzes.json``
+  * ``manifest.json``        - available subjects, counts and a timestamp.
 
 Requirements:
   * ``OAK_API_KEY`` must be present in the environment. It is sent as
@@ -18,6 +24,10 @@ key-stage questions endpoint returns lessons with nested ``starterQuiz`` /
 ``exitQuiz`` arrays, but older/alternative payloads have been seen returning a
 flat list of questions. Both shapes (and a ``{"data": [...]}`` wrapper) are
 handled.
+
+If one subject fails, its error is logged and its existing JSON file is left
+untouched; the script only exits non-zero when ``OAK_API_KEY`` is missing or
+every subject fails.
 """
 
 from __future__ import annotations
@@ -26,20 +36,33 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 API_BASE = "https://open-api.thenational.academy/api/v1"
-SUBJECT = "computing"
+
+# Subject id (as used in the API path) -> human-readable title.
+SUBJECTS = {
+    "computing": "Computing",
+    "geography": "Geography",
+}
+SUBJECT_ORDER = ("computing", "geography")
+
 KEY_STAGES = ("ks1", "ks2", "ks3", "ks4")
 
-# Oak paginates with offset/limit (max 300) and signals more pages with a
-# ``Link: <...>; rel="next"`` response header.
-PAGE_LIMIT = 300
+# Oak caps `limit` at 100 and paginates with offset/limit, signalling more pages
+# with a ``Link: <...>; rel="next"`` response header.
+PAGE_LIMIT = 100
 
 REQUEST_TIMEOUT = 60
+REQUEST_DELAY = 0.3  # polite gap between successive API calls (seconds)
+MAX_RETRIES = 5      # retries on HTTP 429 (rate limited)
+MAX_BACKOFF = 30     # cap for any computed backoff/retry delay (seconds)
+DEFAULT_BACKOFF = 2  # base for exponential backoff when no header is present
 
 OGL_ATTRIBUTION = (
     "Quiz questions \u00a9 Oak National Academy Limited, licensed under the "
@@ -48,9 +71,9 @@ OGL_ATTRIBUTION = (
     "(https://open-api.thenational.academy/)."
 )
 
-OUTPUT_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "data", "computing_quizzes.json"
-)
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(ROOT, "data")
+MANIFEST_PATH = os.path.join(DATA_DIR, "manifest.json")
 
 _LINK_NEXT_RE = re.compile(r'<([^>]+)>\s*;\s*rel\s*=\s*"?next"?', re.IGNORECASE)
 
@@ -59,14 +82,55 @@ class BuildError(RuntimeError):
     """Raised for any recoverable failure (network, API error, bad response)."""
 
 
+def subject_output_path(subject: str) -> str:
+    return os.path.join(DATA_DIR, "{subject}_quizzes.json".format(subject=subject))
+
+
 # --------------------------------------------------------------------------- #
 # HTTP helpers
 # --------------------------------------------------------------------------- #
+def _headers_to_dict(headers) -> dict:
+    return {k.lower(): v for k, v in headers.items()} if headers else {}
+
+
+def _retry_delay(headers: dict, attempt: int) -> float:
+    """Work out how long to wait before retrying a rate-limited (429) request.
+
+    Prefers ``Retry-After`` (seconds or HTTP-date), then falls back to the
+    ``X-RateLimit-Reset`` unix timestamp, then to exponential backoff.
+    """
+    retry_after = headers.get("retry-after")
+    if retry_after:
+        retry_after = retry_after.strip()
+        if retry_after.isdigit():
+            return float(min(int(retry_after), MAX_BACKOFF))
+        try:
+            when = parsedate_to_datetime(retry_after)
+            if when is not None:
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                delta = (when - datetime.now(timezone.utc)).total_seconds()
+                if delta > 0:
+                    return float(min(delta, MAX_BACKOFF))
+        except (TypeError, ValueError):
+            pass
+
+    reset = headers.get("x-ratelimit-reset")
+    if reset and reset.strip().isdigit():
+        delta = int(reset) - int(time.time())
+        if delta > 0:
+            return float(min(delta, MAX_BACKOFF))
+
+    return float(min(DEFAULT_BACKOFF * (2 ** attempt), MAX_BACKOFF))
+
+
 def _api_get(path_or_url: str, api_key: str, params: dict | None = None):
     """GET an Oak API resource. Returns ``(parsed_body, headers_dict)``.
 
     ``path_or_url`` may be an absolute URL (used to follow ``rel="next"`` links)
-    or a path relative to :data:`API_BASE`.
+    or a path relative to :data:`API_BASE`. Retries HTTP 429 responses using the
+    server's rate-limit headers, and sleeps :data:`REQUEST_DELAY` after every
+    successful request to stay within the API's rate limits.
     """
     if path_or_url.startswith("http://") or path_or_url.startswith("https://"):
         url = path_or_url
@@ -80,41 +144,64 @@ def _api_get(path_or_url: str, api_key: str, params: dict | None = None):
         headers={
             "Authorization": "Bearer " + api_key,
             "Accept": "application/json",
-            "User-Agent": "oak-computing-quiz-exporter/1.0",
+            "User-Agent": "oak-quiz-exporter/1.0",
         },
     )
 
-    try:
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-            body = json.loads(raw) if raw.strip() else None
-            headers = {k.lower(): v for k, v in response.headers.items()}
-            return body, headers
-    except urllib.error.HTTPError as exc:
-        detail = ""
+    attempt = 0
+    while True:
         try:
-            detail = exc.read().decode("utf-8", errors="replace")
-        except Exception:  # pragma: no cover - best effort only
-            pass
-        raise BuildError(
-            "Oak API request failed with HTTP {code} {reason} for {url}. "
-            "Response: {detail}".format(
-                code=exc.code,
-                reason=exc.reason,
-                url=url,
-                detail=detail[:500] or "(empty)",
-            )
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise BuildError(
-            "Could not reach the Oak API at {url}: {reason}".format(
-                url=url, reason=exc.reason
-            )
-        ) from exc
-    except json.JSONDecodeError as exc:
-        raise BuildError(
-            "Oak API returned invalid JSON for {url}: {err}".format(url=url, err=exc)
-        ) from exc
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                body = json.loads(raw) if raw.strip() else None
+                headers = _headers_to_dict(response.headers)
+                time.sleep(REQUEST_DELAY)
+                return body, headers
+        except urllib.error.HTTPError as exc:
+            headers = _headers_to_dict(exc.headers)
+            if exc.code == 429 and attempt < MAX_RETRIES:
+                wait = _retry_delay(headers, attempt)
+                remaining = headers.get("x-ratelimit-remaining")
+                print(
+                    "  rate limited (HTTP 429); retrying in {wait:.1f}s "
+                    "(attempt {n}/{max}{remaining})".format(
+                        wait=wait,
+                        n=attempt + 1,
+                        max=MAX_RETRIES,
+                        remaining=""
+                        if remaining is None
+                        else ", x-ratelimit-remaining=" + remaining,
+                    ),
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+                attempt += 1
+                continue
+
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")
+            except Exception:  # pragma: no cover - best effort only
+                pass
+            raise BuildError(
+                "Oak API request failed with HTTP {code} {reason} for {url}. "
+                "Response: {detail}".format(
+                    code=exc.code,
+                    reason=exc.reason,
+                    url=url,
+                    detail=detail[:500] or "(empty)",
+                )
+            ) from exc
+        except urllib.error.URLError as exc:
+            raise BuildError(
+                "Could not reach the Oak API at {url}: {reason}".format(
+                    url=url, reason=exc.reason
+                )
+            ) from exc
+        except json.JSONDecodeError as exc:
+            raise BuildError(
+                "Oak API returned invalid JSON for {url}: {err}".format(url=url, err=exc)
+            ) from exc
 
 
 def _next_link(headers: dict) -> str | None:
@@ -178,14 +265,14 @@ def _fetch_list(path: str, api_key: str) -> list:
     return items
 
 
-def fetch_restricted_lessons(key_stage: str, api_key: str) -> set[str]:
+def fetch_restricted_lessons(key_stage: str, subject: str, api_key: str) -> set[str]:
     """Return the set of lesson slugs Oak flags as third-party restricted.
 
     Calls ``/key-stages/{ks}/subject/{subject}/check-restricted`` first. The
     response is a record of ``lessonSlug -> "ogl-compatible" | "restricted"``.
     """
     path = "/key-stages/{ks}/subject/{subject}/check-restricted".format(
-        ks=key_stage, subject=SUBJECT
+        ks=key_stage, subject=subject
     )
     restricted: set[str] = set()
     url: str | None = None
@@ -233,10 +320,10 @@ def _is_restricted(status) -> bool:
     return False
 
 
-def fetch_questions(key_stage: str, api_key: str) -> list:
+def fetch_questions(key_stage: str, subject: str, api_key: str) -> list:
     """Fetch every lesson (with its quizzes) for a key stage + subject."""
     path = "/key-stages/{ks}/subject/{subject}/questions".format(
-        ks=key_stage, subject=SUBJECT
+        ks=key_stage, subject=subject
     )
     return _fetch_list(path, api_key)
 
@@ -408,7 +495,7 @@ def _quiz_type(node: dict) -> str:
     return "other"
 
 
-def iter_question_records(payload, key_stage: str, restricted: set[str]):
+def iter_question_records(payload, subject: str, key_stage: str, restricted: set[str]):
     """Yield clean question records from a questions payload."""
     for lesson in _as_list(payload):
         if not isinstance(lesson, dict):
@@ -429,6 +516,7 @@ def iter_question_records(payload, key_stage: str, restricted: set[str]):
                 for raw_question in _as_list(lesson.get(key)):
                     record = _build_record(
                         raw_question,
+                        subject,
                         quiz_type,
                         key_stage,
                         lesson_slug,
@@ -443,6 +531,7 @@ def iter_question_records(payload, key_stage: str, restricted: set[str]):
             # Flat shape: the item is itself a question and may carry metadata.
             record = _build_record(
                 lesson,
+                subject,
                 _quiz_type(lesson),
                 key_stage,
                 lesson_slug,
@@ -457,6 +546,7 @@ def iter_question_records(payload, key_stage: str, restricted: set[str]):
 
 def _build_record(
     raw_question,
+    subject,
     quiz_type,
     key_stage,
     lesson_slug,
@@ -478,6 +568,7 @@ def _build_record(
     final_unit_title = unit_title or lesson_title
 
     return {
+        "subject": subject,
         "keyStage": key_stage,
         "unitSlug": final_unit_slug,
         "unitTitle": final_unit_title,
@@ -490,13 +581,35 @@ def _build_record(
     }
 
 
+def fetch_subject(subject: str, api_key: str) -> list[dict]:
+    """Fetch and filter every clean question for one subject across all KSs."""
+    questions: list[dict] = []
+    for key_stage in KEY_STAGES:
+        print("Checking restricted content for {s} {ks}...".format(s=subject, ks=key_stage))
+        restricted = fetch_restricted_lessons(key_stage, subject, api_key)
+        print("  {n} lesson(s) flagged as third-party restricted".format(n=len(restricted)))
+
+        print("Fetching {s} questions for {ks}...".format(s=subject, ks=key_stage))
+        payload = fetch_questions(key_stage, subject, api_key)
+        before = len(questions)
+        for record in iter_question_records(payload, subject, key_stage, restricted):
+            questions.append(record)
+        print("  kept {n} clean question(s)".format(n=len(questions) - before))
+    return questions
+
+
 # --------------------------------------------------------------------------- #
 # Output
 # --------------------------------------------------------------------------- #
-def build_payload(questions: list[dict]) -> dict:
+def _utcnow() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_subject_payload(subject: str, questions: list[dict]) -> dict:
     return {
-        "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "subject": SUBJECT,
+        "generatedAt": _utcnow(),
+        "subject": subject,
+        "subjectTitle": SUBJECTS.get(subject, subject.title()),
         "attribution": OGL_ATTRIBUTION,
         "count": len(questions),
         "keyStages": list(KEY_STAGES),
@@ -504,18 +617,57 @@ def build_payload(questions: list[dict]) -> dict:
     }
 
 
-def write_output(questions: list[dict]) -> None:
-    output_dir = os.path.dirname(OUTPUT_PATH)
-    os.makedirs(output_dir, exist_ok=True)
-    payload = build_payload(questions)
-
-    # Only ever written once everything above has succeeded, so a failed run
-    # never clobbers an existing data/computing_quizzes.json.
-    tmp_path = OUTPUT_PATH + ".tmp"
+def _write_json(path: str, obj) -> None:
+    """Atomically write ``obj`` as pretty JSON (tmp file + rename)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp_path = path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+        json.dump(obj, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
-    os.replace(tmp_path, OUTPUT_PATH)
+    os.replace(tmp_path, path)
+
+
+def _read_existing(subject: str):
+    try:
+        with open(subject_output_path(subject), encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return None
+
+
+def _manifest_entry(subject: str, generated_at: str, count: int) -> dict:
+    return {
+        "subject": subject,
+        "title": SUBJECTS.get(subject, subject.title()),
+        "file": "data/{subject}_quizzes.json".format(subject=subject),
+        "count": count,
+        "keyStages": list(KEY_STAGES),
+        "updatedAt": generated_at,
+    }
+
+
+def build_manifest(built: dict[str, int]) -> dict:
+    """Build the manifest from this run's successes plus any surviving files."""
+    now = _utcnow()
+    subjects = []
+    for subject in SUBJECT_ORDER:
+        if subject in built:
+            subjects.append(_manifest_entry(subject, now, built[subject]))
+            continue
+        existing = _read_existing(subject)
+        if isinstance(existing, dict):
+            subjects.append(
+                _manifest_entry(
+                    subject,
+                    existing.get("generatedAt") or now,
+                    int(existing.get("count") or 0),
+                )
+            )
+    return {
+        "generatedAt": now,
+        "attribution": OGL_ATTRIBUTION,
+        "subjects": subjects,
+    }
 
 
 def main(argv=None) -> int:
@@ -530,45 +682,41 @@ def main(argv=None) -> int:
         )
         return 1
 
-    all_questions: list[dict] = []
+    built: dict[str, int] = {}
 
-    try:
-        for key_stage in KEY_STAGES:
-            print("Checking restricted content for {ks}...".format(ks=key_stage))
-            restricted = fetch_restricted_lessons(key_stage, api_key)
+    for subject in SUBJECT_ORDER:
+        try:
+            questions = fetch_subject(subject, api_key)
+            _write_json(subject_output_path(subject), build_subject_payload(subject, questions))
+            built[subject] = len(questions)
             print(
-                "  {n} lesson(s) flagged as third-party restricted".format(
-                    n=len(restricted)
+                "Wrote {n} {s} question(s) to {path}".format(
+                    n=len(questions),
+                    s=subject,
+                    path=os.path.relpath(subject_output_path(subject), ROOT),
                 )
             )
-
-            print("Fetching {subject} questions for {ks}...".format(
-                subject=SUBJECT, ks=key_stage
-            ))
-            payload = fetch_questions(key_stage, api_key)
-            before = len(all_questions)
-            for record in iter_question_records(payload, key_stage, restricted):
-                all_questions.append(record)
+        except Exception as exc:  # noqa: BLE001 - isolate per-subject failures
+            print("ERROR: {s} failed: {msg}".format(s=subject, msg=exc), file=sys.stderr)
             print(
-                "  kept {n} clean question(s)".format(
-                    n=len(all_questions) - before
-                )
+                "  keeping existing {path} unchanged.".format(
+                    path=os.path.relpath(subject_output_path(subject), ROOT)
+                ),
+                file=sys.stderr,
             )
 
-        write_output(all_questions)
-    except BuildError as exc:
-        print("ERROR: {msg}".format(msg=exc), file=sys.stderr)
+    if not built:
         print(
-            "No file was written; any existing data/computing_quizzes.json is "
-            "unchanged.",
+            "ERROR: every subject failed; no data files were written.",
             file=sys.stderr,
         )
         return 1
 
+    _write_json(MANIFEST_PATH, build_manifest(built))
     print(
-        "Wrote {n} question(s) to {path}".format(
-            n=len(all_questions),
-            path=os.path.relpath(OUTPUT_PATH, os.path.dirname(os.path.abspath(__file__))),
+        "Wrote manifest to {path} (subjects: {subs})".format(
+            path=os.path.relpath(MANIFEST_PATH, ROOT),
+            subs=", ".join(sorted(built)),
         )
     )
     return 0

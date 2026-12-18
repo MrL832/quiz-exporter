@@ -1,8 +1,9 @@
-name: Update Oak Computing quiz data
+name: Update Oak quiz data
 
-# Refreshes data/computing_quizzes.json from the Oak National Academy
-# Curriculum API. Runs on demand and once per school term (the start of the
-# autumn, spring and summer terms).
+# Refreshes data/computing_quizzes.json, data/geography_quizzes.json and
+# data/manifest.json from the Oak National Academy Curriculum API. Runs on
+# demand and once per school term (the start of the autumn, spring and summer
+# terms).
 
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
     # 06:00 UTC on the 1st of January, April and September (termly).
     - cron: "0 6 1 1,4,9 *"
 
-# Needed so the job can push the refreshed data file back to the repository.
+# Needed so the job can push the refreshed data files back to the repository.
 permissions:
   contents: write
 
@@ -26,19 +27,19 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Build data/computing_quizzes.json
+      - name: Build data/*.json
         env:
           OAK_API_KEY: ${{ secrets.OAK_API_KEY }}
         run: python build_data.py
 
       - name: Commit and push if the data changed
         run: |
-          if [ -z "$(git status --porcelain data/computing_quizzes.json)" ]; then
-            echo "No changes to data/computing_quizzes.json"
+          if [ -z "$(git status --porcelain data/*.json)" ]; then
+            echo "No changes to data/*.json"
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/computing_quizzes.json
-          git commit -m "Update Oak Computing quiz data"
+          git add data/*.json
+          git commit -m "Update Oak quiz data"
           git push
