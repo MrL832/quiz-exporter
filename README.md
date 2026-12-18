@@ -1,23 +1,25 @@
 # Oak Computing Quiz Exporter
 
-A standalone, zero-login static web app for teachers. Pick Computing topics
-(KS1–KS4) from the
-[Oak National Academy Curriculum API](https://open-api.thenational.academy/) and
-export the selected multiple-choice quiz questions straight to **CSV** for
-[Blooket](https://www.blooket.com/) and [Gimkit](https://www.gimkit.com/).
+A standalone, zero-login static web app for GitHub Pages that lets teachers browse Computing quiz questions (KS1–KS4) from the https://open-api.thenational.academy/ and export selected questions directly as CSV files for **Blooket** and **Gimkit**.
 
-There is no backend, no login and no API key in the front end. The API key is
-only ever used by `build_data.py`, which runs locally or inside GitHub Actions
-and writes a static `data/computing_quizzes.json` that the page reads.
+- **No backend or user logins** — everything runs client-side in `index.html`.
+- **No exposed API keys** — `OAK_API_KEY` is only used by `build_data.py` locally or inside GitHub Actions.
+- **Standard library only** — `build_data.py` requires no third-party Python packages.
 
-## Files
+---
 
-| File | Purpose |
-| --- | --- |
-| `build_data.py` | Standard-library script that fetches the Computing questions and writes `data/computing_quizzes.json`. |
-| `index.html` | The whole single-file app (HTML + CSS + JS, no frameworks). |
-| `data/computing_quizzes.json` | Generated data file the app loads. |
-| `.github/workflows/update.yml` | Termly / manual GitHub Action that refreshes the data file. |
+## Project Structure
+
+```text
+├── build_data.py                  # Fetches KS1–KS4 Computing questions and writes JSON
+├── index.html                     # Standalone static web app (HTML/CSS/JS)
+├── data/
+│   └── computing_quizzes.json     # Generated quiz dataset (created by build_data.py)
+├── .github/
+│   └── workflows/
+│       └── update.yml             # Scheduled & manual GitHub Actions data updater
+└── README.md
+```
 
 ## 1. Run `build_data.py` locally
 
