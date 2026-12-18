@@ -612,6 +612,7 @@ def _build_record(
 def fetch_subject(subject: str, api_key: str) -> list[dict]:
     """Fetch and filter every clean question for one subject across all KSs."""
     questions: list[dict] = []
+    probed = False
     for key_stage in KEY_STAGES:
         print("Checking restricted content for {s} {ks}...".format(s=subject, ks=key_stage))
         restricted = fetch_restricted_lessons(key_stage, subject, api_key)
@@ -648,7 +649,60 @@ def fetch_subject(subject: str, api_key: str) -> list[dict]:
                             ),
                             file=sys.stderr,
                         )
+            # Probe sibling endpoints once per subject to tell a data gap
+            # (subject has no lessons/quizzes at all) apart from the questions
+            # endpoint specifically returning nothing.
+            if not probed:
+                _probe_empty_subject(key_stage, subject, api_key)
+                probed = True
     return questions
+
+
+def _probe_empty_subject(key_stage: str, subject: str, api_key: str) -> None:
+    """Best-effort sibling-endpoint probes to explain an empty questions list."""
+    probes = (
+        (
+            "lessons",
+            "/key-stages/{ks}/subject/{subject}/lessons".format(ks=key_stage, subject=subject),
+        ),
+        ("programmes", "/subjects/{subject}/programmes".format(subject=subject)),
+    )
+    programme_slugs: list[str] = []
+    for label, path in probes:
+        try:
+            payload, _ = _api_get(path, api_key)
+            print(
+                "  DEBUG probe: {label} -> {shape}".format(
+                    label=label, shape=_describe_payload(payload)
+                ),
+                file=sys.stderr,
+            )
+            if label == "programmes":
+                programme_slugs = [s for s in _as_list(payload) if isinstance(s, str)]
+        except Exception as exc:  # noqa: BLE001 - diagnostics only
+            print(
+                "  DEBUG probe: {label} -> ERROR {msg}".format(label=label, msg=exc),
+                file=sys.stderr,
+            )
+
+    for slug in programme_slugs[:2]:
+        try:
+            payload, _ = _api_get(
+                "/programmes/{p}/questions".format(p=slug), api_key, {"limit": PAGE_LIMIT}
+            )
+            print(
+                "  DEBUG probe: programmes/{p}/questions -> {shape}".format(
+                    p=slug, shape=_describe_payload(payload)
+                ),
+                file=sys.stderr,
+            )
+        except Exception as exc:  # noqa: BLE001 - diagnostics only
+            print(
+                "  DEBUG probe: programmes/{p}/questions -> ERROR {msg}".format(
+                    p=slug, msg=exc
+                ),
+                file=sys.stderr,
+            )
 
 
 # --------------------------------------------------------------------------- #
