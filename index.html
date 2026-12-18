@@ -145,7 +145,7 @@
 <div class="wrap">
   <header class="app-head">
     <h1>Oak Quiz Exporter</h1>
-    <p>Pick Computing &amp; Geography topics from Oak National Academy and export quiz questions as CSV for Blooket &amp; Gimkit.</p>
+    <p>Pick topics from Oak National Academy and export quiz questions as CSV for Blooket &amp; Gimkit.</p>
   </header>
 
   <div id="previewBanner" class="banner" role="status"></div>
@@ -571,14 +571,21 @@ function buildItem(q) {
     updateExportButtons();
   });
 
+  const unitName = q.unitTitle || q.unitSlug || "Unit not provided";
+  const lessonName = q.lessonTitle || q.lessonSlug || "Lesson not provided";
+  // Skip the lesson pill when it just repeats the unit name.
+  const lessonTag = lessonName.toLowerCase() === unitName.toLowerCase()
+    ? ""
+    : '<span class="tag">' + escapeHtml(lessonName) + "</span>";
+
   const body = document.createElement("div");
   body.className = "qitem-body";
   body.innerHTML =
-    '<p class="qtext">' + escapeHtml(q.question) + "</p>" +
+    '<p class="qtext">' + escapeHtml(fixBlanks(q.question)) + "</p>" +
     '<p class="qmeta">' +
       '<span class="tag ks">' + escapeHtml(KS_LABELS[q.keyStage] || q.keyStage || "?") + "</span>" +
-      '<span class="tag">' + escapeHtml(q.unitTitle || q.unitSlug || "Unit not provided") + "</span>" +
-      '<span class="tag">' + escapeHtml(q.lessonTitle || q.lessonSlug || "Lesson not provided") + "</span>" +
+      '<span class="tag">' + escapeHtml(unitName) + "</span>" +
+      lessonTag +
       '<span class="tag type">' + escapeHtml(QUIZ_LABELS[q.quizType] || q.quizType || "Other") + "</span>" +
     "</p>" +
     buildOptionsHtml(q);
@@ -696,7 +703,7 @@ function blooketRows(questions, timeLimit) {
     const correctPosition = order.indexOf(q.correctIndex) + 1; // 1-based
     rows.push([
       i + 1,
-      q.question,
+      fixBlanks(q.question),
       answers[0] || "",
       answers[1] || "",
       answers[2] || "",
@@ -721,7 +728,7 @@ function gimkitRows(questions) {
     const correct = q.options[q.correctIndex] || "";
     const incorrect = q.options.filter(function (_, idx) { return idx !== q.correctIndex; });
     rows.push([
-      q.question,
+      fixBlanks(q.question),
       correct,
       incorrect[0] || "",
       incorrect[1] || "",
@@ -766,6 +773,12 @@ function downloadCsv(filename, text) {
 /* ------------------------------------------------------------------ *
  * Utilities
  * ------------------------------------------------------------------ */
+/* Oak uses {{}} as a blank placeholder; show it as an underscore run. */
+function fixBlanks(value) {
+  return String(value === null || value === undefined ? "" : value)
+    .replace(/\{\{\s*\}\}/g, "_____");
+}
+
 function escapeHtml(value) {
   return String(value === null || value === undefined ? "" : value)
     .replace(/&/g, "&amp;")
