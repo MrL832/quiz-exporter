@@ -659,13 +659,24 @@ def fetch_subject(subject: str, api_key: str) -> list[dict]:
 
 
 def _probe_empty_subject(key_stage: str, subject: str, api_key: str) -> None:
-    """Best-effort sibling-endpoint probes to explain an empty questions list."""
+    """Best-effort sibling-endpoint probes to explain an empty questions list.
+
+    Prints the *actual* programme slugs (not just their shape) plus the shape of
+    ``/programmes/{programme}/questions`` so a follow-up fix can be designed from
+    a single workflow run.
+    """
     probes = (
         (
-            "lessons",
+            "key-stages/{ks}/subject/{s}/lessons",
             "/key-stages/{ks}/subject/{subject}/lessons".format(ks=key_stage, subject=subject),
         ),
-        ("programmes", "/subjects/{subject}/programmes".format(subject=subject)),
+        (
+            "key-stages/{ks}/subject/{s}/units",
+            "/key-stages/{ks}/subject/{subject}/units".format(ks=key_stage, subject=subject),
+        ),
+        ("subjects/{s}/key-stages", "/subjects/{subject}/key-stages".format(subject=subject)),
+        ("subjects/{s}/years", "/subjects/{subject}/years".format(subject=subject)),
+        ("subjects/{s}/programmes", "/subjects/{subject}/programmes".format(subject=subject)),
     )
     programme_slugs: list[str] = []
     for label, path in probes:
@@ -677,8 +688,14 @@ def _probe_empty_subject(key_stage: str, subject: str, api_key: str) -> None:
                 ),
                 file=sys.stderr,
             )
-            if label == "programmes":
+            if label == "subjects/{s}/programmes":
                 programme_slugs = [s for s in _as_list(payload) if isinstance(s, str)]
+                print(
+                    "  DEBUG probe: programme slugs ({n}): {slugs}".format(
+                        n=len(programme_slugs), slugs=programme_slugs
+                    ),
+                    file=sys.stderr,
+                )
         except Exception as exc:  # noqa: BLE001 - diagnostics only
             print(
                 "  DEBUG probe: {label} -> ERROR {msg}".format(label=label, msg=exc),
@@ -686,6 +703,19 @@ def _probe_empty_subject(key_stage: str, subject: str, api_key: str) -> None:
             )
 
     for slug in programme_slugs[:2]:
+        try:
+            payload, _ = _api_get("/programmes/{p}".format(p=slug), api_key)
+            print(
+                "  DEBUG probe: programmes/{p} -> {shape}".format(
+                    p=slug, shape=_describe_payload(payload)
+                ),
+                file=sys.stderr,
+            )
+        except Exception as exc:  # noqa: BLE001 - diagnostics only
+            print(
+                "  DEBUG probe: programmes/{p} -> ERROR {msg}".format(p=slug, msg=exc),
+                file=sys.stderr,
+            )
         try:
             payload, _ = _api_get(
                 "/programmes/{p}/questions".format(p=slug), api_key, {"limit": PAGE_LIMIT}
@@ -696,6 +726,14 @@ def _probe_empty_subject(key_stage: str, subject: str, api_key: str) -> None:
                 ),
                 file=sys.stderr,
             )
+            records = _as_list(payload)
+            if records and isinstance(records[0], dict):
+                print(
+                    "  DEBUG probe:   first record keys: {keys}".format(
+                        keys=sorted(records[0].keys())
+                    ),
+                    file=sys.stderr,
+                )
         except Exception as exc:  # noqa: BLE001 - diagnostics only
             print(
                 "  DEBUG probe: programmes/{p}/questions -> ERROR {msg}".format(
