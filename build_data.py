@@ -224,6 +224,34 @@ def _as_list(payload) -> list:
     return []
 
 
+def _describe_payload(payload) -> str:
+    """Short, log-friendly description of a payload's shape.
+
+    Used only to diagnose a subject/key stage that produced no questions, so we
+    can see whether the endpoint returned an empty list, an unrecognised
+    wrapper object, or lessons with an unexpected structure.
+    """
+    if isinstance(payload, list):
+        if not payload:
+            return "list (empty)"
+        first = payload[0]
+        first_keys = sorted(first.keys()) if isinstance(first, dict) else type(first).__name__
+        return "list[{n}], first item keys: {keys}".format(n=len(payload), keys=first_keys)
+    if isinstance(payload, dict):
+        parts = []
+        for key in sorted(payload.keys()):
+            value = payload[key]
+            if isinstance(value, list):
+                parts.append("{k}: list[{n}]".format(k=key, n=len(value)))
+            elif isinstance(value, dict):
+                parts.append("{k}: dict(keys={ks})".format(k=key, ks=sorted(value.keys())[:12]))
+            else:
+                parts.append("{k}: {t}".format(k=key, t=type(value).__name__))
+        return "dict {" + ", ".join(parts) + "}"
+    return type(payload).__name__
+
+
+
 def _fetch_list(path: str, api_key: str) -> list:
     """Fetch every page of a paginated list endpoint.
 
@@ -594,7 +622,32 @@ def fetch_subject(subject: str, api_key: str) -> list[dict]:
         before = len(questions)
         for record in iter_question_records(payload, subject, key_stage, restricted):
             questions.append(record)
-        print("  kept {n} clean question(s)".format(n=len(questions) - before))
+        kept = len(questions) - before
+        print("  kept {n} clean question(s)".format(n=kept))
+
+        if kept == 0:
+            print(
+                "  DEBUG: no clean questions for {s} {ks}; API response shape: {shape}".format(
+                    s=subject, ks=key_stage, shape=_describe_payload(payload)
+                ),
+                file=sys.stderr,
+            )
+            lessons = _as_list(payload)
+            if lessons and isinstance(lessons[0], dict):
+                first = lessons[0]
+                print(
+                    "  DEBUG: first record keys: {keys}".format(keys=sorted(first.keys())),
+                    file=sys.stderr,
+                )
+                for quiz_key in ("starterQuiz", "exitQuiz"):
+                    if quiz_key in first:
+                        sample = first[quiz_key]
+                        print(
+                            "  DEBUG: {qk} -> {shape}".format(
+                                qk=quiz_key, shape=_describe_payload(sample)
+                            ),
+                            file=sys.stderr,
+                        )
     return questions
 
 
