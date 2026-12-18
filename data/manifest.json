@@ -1,0 +1,32 @@
+{
+  "generatedAt": "2026-12-18T11:34:16Z",
+  "attribution": "Quiz questions © Oak National Academy Limited, licensed under the Open Government Licence v3.0 (OGL v3.0). Source: Oak National Academy Curriculum API (https://open-api.thenational.academy/).",
+  "subjects": [
+    {
+      "subject": "computing",
+      "title": "Computing",
+      "file": "data/computing_quizzes.json",
+      "count": 3967,
+      "keyStages": [
+        "ks1",
+        "ks2",
+        "ks3",
+        "ks4"
+      ],
+      "updatedAt": "2026-12-18T11:34:16Z"
+    },
+    {
+      "subject": "geography",
+      "title": "Geography",
+      "file": "data/geography_quizzes.json",
+      "count": 0,
+      "keyStages": [
+        "ks1",
+        "ks2",
+        "ks3",
+        "ks4"
+      ],
+      "updatedAt": "2026-12-18T11:34:16Z"
+    }
+  ]
+}
