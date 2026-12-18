@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Build per-subject quiz data files from the Oak National Academy Curriculum API.
+"""Build the quiz data file from the Oak National Academy Curriculum API.
 
 The Oak Curriculum API (https://open-api.thenational.academy/) exposes the same
-quiz content that powers Oak's lessons. This script pulls the questions for the
-supported subjects (Computing and Geography) across key stages 1-4, keeps only
-the questions that can be exported cleanly to Blooket / Gimkit (single-answer,
-text-only, multiple choice) and writes one JSON file per subject plus a small
-manifest that the static front end (``index.html``) reads.
+quiz content that powers Oak's lessons. This script pulls the Computing
+questions across key stages 1-4, keeps only the questions that can be exported
+cleanly to Blooket / Gimkit (single-answer, text-only, multiple choice) and
+writes one JSON file plus a small manifest that the static front end
+(``index.html``) reads.
 
 Outputs (all under ``data/``):
   * ``computing_quizzes.json``
-  * ``geography_quizzes.json``
-  * ``manifest.json``        - available subjects, counts and a timestamp.
+  * ``manifest.json``        - subject, count and a timestamp.
 
 Requirements:
   * ``OAK_API_KEY`` must be present in the environment. It is sent as
@@ -25,9 +24,9 @@ key-stage questions endpoint returns lessons with nested ``starterQuiz`` /
 flat list of questions. Both shapes (and a ``{"data": [...]}`` wrapper) are
 handled.
 
-If one subject fails, its error is logged and its existing JSON file is left
+If the fetch fails, the error is logged and the existing JSON file is left
 untouched; the script only exits non-zero when ``OAK_API_KEY`` is missing or
-every subject fails.
+the fetch fails.
 """
 
 from __future__ import annotations
@@ -48,9 +47,8 @@ API_BASE = "https://open-api.thenational.academy/api/v1"
 # Subject id (as used in the API path) -> human-readable title.
 SUBJECTS = {
     "computing": "Computing",
-    "geography": "Geography",
 }
-SUBJECT_ORDER = ("computing", "geography")
+SUBJECT_ORDER = ("computing",)
 
 KEY_STAGES = ("ks1", "ks2", "ks3", "ks4")
 
@@ -222,34 +220,6 @@ def _as_list(payload) -> list:
             if isinstance(value, list):
                 return value
     return []
-
-
-def _describe_payload(payload) -> str:
-    """Short, log-friendly description of a payload's shape.
-
-    Used only to diagnose a subject/key stage that produced no questions, so we
-    can see whether the endpoint returned an empty list, an unrecognised
-    wrapper object, or lessons with an unexpected structure.
-    """
-    if isinstance(payload, list):
-        if not payload:
-            return "list (empty)"
-        first = payload[0]
-        first_keys = sorted(first.keys()) if isinstance(first, dict) else type(first).__name__
-        return "list[{n}], first item keys: {keys}".format(n=len(payload), keys=first_keys)
-    if isinstance(payload, dict):
-        parts = []
-        for key in sorted(payload.keys()):
-            value = payload[key]
-            if isinstance(value, list):
-                parts.append("{k}: list[{n}]".format(k=key, n=len(value)))
-            elif isinstance(value, dict):
-                parts.append("{k}: dict(keys={ks})".format(k=key, ks=sorted(value.keys())[:12]))
-            else:
-                parts.append("{k}: {t}".format(k=key, t=type(value).__name__))
-        return "dict {" + ", ".join(parts) + "}"
-    return type(payload).__name__
-
 
 
 def _fetch_list(path: str, api_key: str) -> list:
@@ -612,7 +582,6 @@ def _build_record(
 def fetch_subject(subject: str, api_key: str) -> list[dict]:
     """Fetch and filter every clean question for one subject across all KSs."""
     questions: list[dict] = []
-    probed = False
     for key_stage in KEY_STAGES:
         print("Checking restricted content for {s} {ks}...".format(s=subject, ks=key_stage))
         restricted = fetch_restricted_lessons(key_stage, subject, api_key)
@@ -623,124 +592,8 @@ def fetch_subject(subject: str, api_key: str) -> list[dict]:
         before = len(questions)
         for record in iter_question_records(payload, subject, key_stage, restricted):
             questions.append(record)
-        kept = len(questions) - before
-        print("  kept {n} clean question(s)".format(n=kept))
-
-        if kept == 0:
-            print(
-                "  DEBUG: no clean questions for {s} {ks}; API response shape: {shape}".format(
-                    s=subject, ks=key_stage, shape=_describe_payload(payload)
-                ),
-                file=sys.stderr,
-            )
-            lessons = _as_list(payload)
-            if lessons and isinstance(lessons[0], dict):
-                first = lessons[0]
-                print(
-                    "  DEBUG: first record keys: {keys}".format(keys=sorted(first.keys())),
-                    file=sys.stderr,
-                )
-                for quiz_key in ("starterQuiz", "exitQuiz"):
-                    if quiz_key in first:
-                        sample = first[quiz_key]
-                        print(
-                            "  DEBUG: {qk} -> {shape}".format(
-                                qk=quiz_key, shape=_describe_payload(sample)
-                            ),
-                            file=sys.stderr,
-                        )
-            # Probe sibling endpoints once per subject to tell a data gap
-            # (subject has no lessons/quizzes at all) apart from the questions
-            # endpoint specifically returning nothing.
-            if not probed:
-                _probe_empty_subject(key_stage, subject, api_key)
-                probed = True
+        print("  kept {n} clean question(s)".format(n=len(questions) - before))
     return questions
-
-
-def _probe_empty_subject(key_stage: str, subject: str, api_key: str) -> None:
-    """Best-effort sibling-endpoint probes to explain an empty questions list.
-
-    Prints the *actual* programme slugs (not just their shape) plus the shape of
-    ``/programmes/{programme}/questions`` so a follow-up fix can be designed from
-    a single workflow run.
-    """
-    probes = (
-        (
-            "key-stages/{ks}/subject/{s}/lessons",
-            "/key-stages/{ks}/subject/{subject}/lessons".format(ks=key_stage, subject=subject),
-        ),
-        (
-            "key-stages/{ks}/subject/{s}/units",
-            "/key-stages/{ks}/subject/{subject}/units".format(ks=key_stage, subject=subject),
-        ),
-        ("subjects/{s}/key-stages", "/subjects/{subject}/key-stages".format(subject=subject)),
-        ("subjects/{s}/years", "/subjects/{subject}/years".format(subject=subject)),
-        ("subjects/{s}/programmes", "/subjects/{subject}/programmes".format(subject=subject)),
-    )
-    programme_slugs: list[str] = []
-    for label, path in probes:
-        try:
-            payload, _ = _api_get(path, api_key)
-            print(
-                "  DEBUG probe: {label} -> {shape}".format(
-                    label=label, shape=_describe_payload(payload)
-                ),
-                file=sys.stderr,
-            )
-            if label == "subjects/{s}/programmes":
-                programme_slugs = [s for s in _as_list(payload) if isinstance(s, str)]
-                print(
-                    "  DEBUG probe: programme slugs ({n}): {slugs}".format(
-                        n=len(programme_slugs), slugs=programme_slugs
-                    ),
-                    file=sys.stderr,
-                )
-        except Exception as exc:  # noqa: BLE001 - diagnostics only
-            print(
-                "  DEBUG probe: {label} -> ERROR {msg}".format(label=label, msg=exc),
-                file=sys.stderr,
-            )
-
-    for slug in programme_slugs[:2]:
-        try:
-            payload, _ = _api_get("/programmes/{p}".format(p=slug), api_key)
-            print(
-                "  DEBUG probe: programmes/{p} -> {shape}".format(
-                    p=slug, shape=_describe_payload(payload)
-                ),
-                file=sys.stderr,
-            )
-        except Exception as exc:  # noqa: BLE001 - diagnostics only
-            print(
-                "  DEBUG probe: programmes/{p} -> ERROR {msg}".format(p=slug, msg=exc),
-                file=sys.stderr,
-            )
-        try:
-            payload, _ = _api_get(
-                "/programmes/{p}/questions".format(p=slug), api_key, {"limit": PAGE_LIMIT}
-            )
-            print(
-                "  DEBUG probe: programmes/{p}/questions -> {shape}".format(
-                    p=slug, shape=_describe_payload(payload)
-                ),
-                file=sys.stderr,
-            )
-            records = _as_list(payload)
-            if records and isinstance(records[0], dict):
-                print(
-                    "  DEBUG probe:   first record keys: {keys}".format(
-                        keys=sorted(records[0].keys())
-                    ),
-                    file=sys.stderr,
-                )
-        except Exception as exc:  # noqa: BLE001 - diagnostics only
-            print(
-                "  DEBUG probe: programmes/{p}/questions -> ERROR {msg}".format(
-                    p=slug, msg=exc
-                ),
-                file=sys.stderr,
-            )
 
 
 # --------------------------------------------------------------------------- #

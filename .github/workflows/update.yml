@@ -1,7 +1,7 @@
 name: Update Oak quiz data
 
-# Refreshes data/computing_quizzes.json, data/geography_quizzes.json and
-# data/manifest.json from the Oak National Academy Curriculum API. Runs on
+# Refreshes data/computing_quizzes.json and data/manifest.json from the Oak
+# National Academy Curriculum API. Runs on
 # demand and once per school term (the start of the autumn, spring and summer
 # terms).
 

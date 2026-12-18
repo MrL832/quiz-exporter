@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Oak Quiz Exporter</title>
-<meta name="description" content="Pick Computing and Geography topics from the Oak National Academy Curriculum API and export quiz questions as CSV for Blooket and Gimkit." />
+<title>Oak Computing Quiz Exporter</title>
+<meta name="description" content="Pick Computing topics from the Oak National Academy Curriculum API and export quiz questions as CSV for Blooket and Gimkit." />
 <style>
   :root {
     --bg: #f5f7fa;
@@ -53,7 +53,7 @@
   }
   .filters {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 14px;
   }
   .field { display: flex; flex-direction: column; gap: 6px; }
@@ -144,18 +144,14 @@
 <body>
 <div class="wrap">
   <header class="app-head">
-    <h1>Oak Quiz Exporter</h1>
-    <p>Pick topics from Oak National Academy and export quiz questions as CSV for Blooket &amp; Gimkit.</p>
+    <h1>Oak Computing Quiz Exporter</h1>
+    <p>Pick Computing topics from Oak National Academy and export quiz questions as CSV for Blooket &amp; Gimkit.</p>
   </header>
 
   <div id="previewBanner" class="banner" role="status"></div>
 
   <section class="card" aria-label="Filters">
     <div class="filters">
-      <div class="field">
-        <label for="subject">Subject</label>
-        <select id="subject"></select>
-      </div>
       <div class="field">
         <label for="keyStage">Key Stage</label>
         <select id="keyStage"></select>
@@ -216,105 +212,53 @@ const OGL_ATTRIBUTION =
   "Open Government Licence v3.0 (OGL v3.0). Source: Oak National Academy " +
   "Curriculum API (https://open-api.thenational.academy/).";
 
-/* Supported subjects, in dropdown order. */
-const SUBJECTS = [
-  { id: "computing", label: "Computing" },
-  { id: "geography", label: "Geography" }
-];
+/* Single data file for the Computing-only exporter. */
+const DATA_URL = "data/computing_quizzes.json";
 
-function subjectDataUrl(id) {
-  return "data/" + id + "_quizzes.json";
-}
-
-/* Realistic sample content used when a subject's data file cannot be loaded
+/* Realistic sample content used when the data file cannot be loaded
  * (e.g. previewing locally or opening the page over file://). */
-const SAMPLE_DATA_BY_SUBJECT = {
-  computing: {
-    generatedAt: null,
-    subject: "computing",
-    subjectTitle: "Computing",
-    attribution: OGL_ATTRIBUTION,
-    preview: true,
-    keyStages: ["ks1", "ks2", "ks3", "ks4"],
-    questions: [
-      {
-        keyStage: "ks1",
-        unitSlug: "computing-systems-and-networks",
-        unitTitle: "Computing systems and networks",
-        lessonSlug: "using-a-computer-keyboard",
-        lessonTitle: "Using a computer keyboard",
-        quizType: "starter",
-        question: "Which of these is an input device?",
-        options: ["Keyboard", "Speaker", "Monitor"],
-        correctIndex: 0
-      },
-      {
-        keyStage: "ks3",
-        unitSlug: "computer-systems",
-        unitTitle: "Computer systems",
-        lessonSlug: "the-cpu",
-        lessonTitle: "The central processing unit",
-        quizType: "exit",
-        question: "What does CPU stand for?",
-        options: ["Central Processing Unit", "Computer Personal Unit", "Central Program Utility", "Control Processing Utility"],
-        correctIndex: 0
-      },
-      {
-        keyStage: "ks4",
-        unitSlug: "data-representation",
-        unitTitle: "Data representation",
-        lessonSlug: "binary-to-denary",
-        lessonTitle: "Converting binary to denary",
-        quizType: "starter",
-        question: "What is the denary value of the binary number 1010?",
-        options: ["10", "8", "12", "20"],
-        correctIndex: 0
-      }
-    ]
-  },
-  geography: {
-    generatedAt: null,
-    subject: "geography",
-    subjectTitle: "Geography",
-    attribution: OGL_ATTRIBUTION,
-    preview: true,
-    keyStages: ["ks1", "ks2", "ks3", "ks4"],
-    questions: [
-      {
-        keyStage: "ks1",
-        unitSlug: "locational-knowledge",
-        unitTitle: "Locational knowledge",
-        lessonSlug: "the-worlds-continents",
-        lessonTitle: "The world's continents",
-        quizType: "starter",
-        question: "How many continents are there on Earth?",
-        options: ["Seven", "Five", "Six", "Eight"],
-        correctIndex: 0
-      },
-      {
-        keyStage: "ks2",
-        unitSlug: "rivers",
-        unitTitle: "Rivers",
-        lessonSlug: "features-of-a-river",
-        lessonTitle: "Features of a river",
-        quizType: "exit",
-        question: "What is the name for the place where a river begins?",
-        options: ["The source", "The mouth", "The delta"],
-        correctIndex: 0
-      },
-      {
-        keyStage: "ks4",
-        unitSlug: "urbanisation",
-        unitTitle: "Urbanisation",
-        lessonSlug: "what-is-urbanisation",
-        lessonTitle: "What is urbanisation?",
-        quizType: "starter",
-        question: "What does urbanisation describe?",
-        options: ["The growth of towns and cities", "The decline of farming", "The study of volcanoes", "The mapping of oceans"],
-        correctIndex: 0
-      }
-    ]
-  }
+const SAMPLE_DATA = {
+  generatedAt: null,
+  subject: "computing",
+  subjectTitle: "Computing",
+  attribution: OGL_ATTRIBUTION,
+  preview: true,
+  keyStages: ["ks1", "ks2", "ks3", "ks4"],
+  questions: [
+    {
+      keyStage: "ks1",
+      unitSlug: "computing-systems-and-networks",
+      unitTitle: "Computing systems and networks",
+      lessonSlug: "using-a-computer-keyboard",
+      lessonTitle: "Using a computer keyboard",
+      quizType: "starter",
+      question: "Which of these is an input device?",
+      options: ["Keyboard", "Speaker", "Monitor"],
+      correctIndex: 0
+    },
+    {
+      keyStage: "ks3",
+      unitSlug: "computer-systems",
+      unitTitle: "Computer systems",
+      lessonSlug: "the-cpu",
+      lessonTitle: "The central processing unit",
+      quizType: "exit",
+      question: "What does CPU stand for?",
+      options: ["Central Processing Unit", "Computer Personal Unit", "Central Program Utility", "Control Processing Utility"],
+      correctIndex: 0
+    },
+    {
+      keyStage: "ks4",
+      unitSlug: "data-representation",
+      unitTitle: "Data representation",
+      lessonSlug: "binary-to-denary",
+      lessonTitle: "Converting binary to denary",
+      quizType: "starter",
+      question: "What is the denary value of the binary number 1010?",
+      options: ["10", "8", "12", "20"],
+      correctIndex: 0
+    }
+  ]
 };
 
 const KS_LABELS = { ks1: "KS1", ks2: "KS2", ks3: "KS3", ks4: "KS4" };
@@ -323,10 +267,8 @@ const QUIZ_LABELS = { starter: "Starter", exit: "Exit", other: "Other" };
 /* ------------------------------------------------------------------ *
  * State
  * ------------------------------------------------------------------ */
-let DATA = null;             // the currently-selected subject's dataset
+let DATA = null;             // the loaded dataset
 let previewMode = false;     // true when DATA is sample fallback content
-let currentSubject = null;   // subject id
-const cache = {};            // subject id -> { data, preview, error }
 const selected = new Set();  // ids of selected questions
 
 /* ------------------------------------------------------------------ *
@@ -339,68 +281,40 @@ async function init() {
     "<strong>Attribution:</strong> " + escapeHtml(OGL_ATTRIBUTION);
 
   bindControls();
-  populateSubjects();
-  await selectSubject(SUBJECTS[0].id);
-}
-
-function subjectLabel(id) {
-  const found = SUBJECTS.filter(function (s) { return s.id === id; })[0];
-  return found ? found.label : id;
-}
-
-function sampleFor(id) {
-  return SAMPLE_DATA_BY_SUBJECT[id] || {
-    generatedAt: null,
-    subject: id,
-    subjectTitle: subjectLabel(id),
-    preview: true,
-    keyStages: ["ks1", "ks2", "ks3", "ks4"],
-    questions: []
-  };
-}
-
-/* Load a subject's JSON lazily and cache it in memory so switching back is
- * instant. Falls back to sample content (preview mode) on any failure. */
-async function loadSubject(id) {
-  if (cache[id]) return cache[id];
-  try {
-    const response = await fetch(subjectDataUrl(id), { cache: "no-store" });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const parsed = await response.json();
-    if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-      throw new Error("data file contains no questions");
-    }
-    cache[id] = { data: parsed, preview: false, error: null };
-  } catch (err) {
-    cache[id] = { data: sampleFor(id), preview: true, error: err.message };
-  }
-  return cache[id];
-}
-
-/* Apply a loaded subject: set state, update the banner, repopulate filters. */
-async function selectSubject(id) {
-  currentSubject = id;
-  const entry = await loadSubject(id);
-  DATA = entry.data;
-  previewMode = entry.preview;
-  updateBanner(id, entry);
+  await loadData();
   populateKeyStages();
   populateUnits();
   document.getElementById("quizType").value = "all";
   onFilterChange(); // select all shown questions, then render
 }
 
-function updateBanner(id, entry) {
-  const banner = document.getElementById("previewBanner");
-  if (!entry.preview) {
+/* Load the Computing dataset. Falls back to sample content (preview mode) on
+ * any failure, e.g. previewing locally or opening the page over file://. */
+async function loadData() {
+  try {
+    const response = await fetch(DATA_URL, { cache: "no-store" });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const parsed = await response.json();
+    if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
+      throw new Error("data file contains no questions");
+    }
+    DATA = parsed;
+    previewMode = false;
+    const banner = document.getElementById("previewBanner");
     banner.textContent = "";
     banner.classList.remove("show");
-    return;
+  } catch (err) {
+    DATA = SAMPLE_DATA;
+    previewMode = true;
+    showPreviewBanner(err.message);
   }
+}
+
+function showPreviewBanner(error) {
+  const banner = document.getElementById("previewBanner");
   banner.textContent =
-    "Preview mode: could not load " + subjectDataUrl(id) + " (" + entry.error +
-    "). Showing " + entry.data.questions.length + " sample " + subjectLabel(id) +
-    " questions.";
+    "Preview mode: could not load " + DATA_URL + " (" + error +
+    "). Showing " + SAMPLE_DATA.questions.length + " sample Computing questions.";
   banner.classList.add("show");
 }
 
@@ -408,7 +322,6 @@ function updateBanner(id, entry) {
  * Controls
  * ------------------------------------------------------------------ */
 function bindControls() {
-  document.getElementById("subject").addEventListener("change", onSubjectChange);
   document.getElementById("keyStage").addEventListener("change", onKeyStageChange);
   document.getElementById("unit").addEventListener("change", onFilterChange);
   document.getElementById("quizType").addEventListener("change", onFilterChange);
@@ -416,22 +329,6 @@ function bindControls() {
   document.getElementById("clearAll").addEventListener("click", clearShown);
   document.getElementById("exportBlooket").addEventListener("click", exportBlooket);
   document.getElementById("exportGimkit").addEventListener("click", exportGimkit);
-}
-
-function populateSubjects() {
-  const select = document.getElementById("subject");
-  select.innerHTML = "";
-  SUBJECTS.forEach(function (s) {
-    const opt = document.createElement("option");
-    opt.value = s.id;
-    opt.textContent = s.label;
-    select.appendChild(opt);
-  });
-  select.value = SUBJECTS[0].id;
-}
-
-async function onSubjectChange() {
-  await selectSubject(document.getElementById("subject").value);
 }
 
 function populateKeyStages() {
@@ -743,13 +640,13 @@ function exportBlooket() {
   const questions = getSelected();
   if (!questions.length) return;
   const timeLimit = clampTimeLimit(document.getElementById("timeLimit").value);
-  downloadCsv("oak-" + (currentSubject || "quiz") + "-blooket.csv", toCsv(blooketRows(questions, timeLimit)));
+  downloadCsv("oak-computing-blooket.csv", toCsv(blooketRows(questions, timeLimit)));
 }
 
 function exportGimkit() {
   const questions = getSelected();
   if (!questions.length) return;
-  downloadCsv("oak-" + (currentSubject || "quiz") + "-gimkit.csv", toCsv(gimkitRows(questions)));
+  downloadCsv("oak-computing-gimkit.csv", toCsv(gimkitRows(questions)));
 }
 
 function clampTimeLimit(value) {

@@ -14,19 +14,6 @@
         "ks4"
       ],
       "updatedAt": "2026-12-18T11:42:22Z"
-    },
-    {
-      "subject": "geography",
-      "title": "Geography",
-      "file": "data/geography_quizzes.json",
-      "count": 0,
-      "keyStages": [
-        "ks1",
-        "ks2",
-        "ks3",
-        "ks4"
-      ],
-      "updatedAt": "2026-12-18T11:42:22Z"
     }
   ]
 }
