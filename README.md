@@ -1,6 +1,6 @@
-# Curriculum Quiz Exporter
+# Computing Quiz Exporter
 
-A standalone, zero-login static web app for GitHub Pages that lets teachers pick topics powered by the Oak National Academy curriculum database and export quiz questions directly as CSV files for **Blooket** and **Gimkit**.
+A standalone, zero-login static web app for GitHub Pages that lets teachers pick **Computing** topics (KS1–KS4) powered by the Oak National Academy curriculum database and export quiz questions directly as CSV files for **Blooket** and **Gimkit**.
 
 - **No backend or user logins** — everything runs client-side in `index.html`.
 - **No exposed API keys** — `OAK_API_KEY` is only used by `build_data.py` locally or inside GitHub Actions.
