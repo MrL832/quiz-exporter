@@ -57,8 +57,9 @@
     gap: 14px;
   }
   .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.wide { grid-column: 1 / -1; }
   .field label { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-  select, input[type="number"] {
+  select, input[type="number"], input[type="text"] {
     appearance: none;
     width: 100%;
     padding: 10px 12px;
@@ -101,6 +102,15 @@
   button.ghost { background: transparent; }
   .export-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .export-bar .spacer { flex: 1 1 auto; }
+  .notice { display: none; margin-top: 12px; padding: 10px 14px; border-radius: var(--radius); font-size: .9rem; }
+  .notice.show { display: block; }
+  .notice.info { background: #eef4fb; border: 1px solid #cfe0fb; color: #28508f; }
+  .notice.error { background: #fdecec; border: 1px solid #f3c6c6; color: #a12626; }
+  .answer-key { margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius); background: #fbfdfb; }
+  .answer-key-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .answer-key-head strong { font-size: .95rem; }
+  .answer-key-head button { margin-left: auto; padding: 5px 10px; font-size: .85rem; }
+  .answer-key-text { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .95rem; word-break: break-word; }
   .list-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
   .list-head h2 { font-size: 1.05rem; margin: 0; }
   .list-head .hint { color: var(--muted); font-size: .88rem; }
@@ -173,6 +183,10 @@
         <label for="timeLimit">Blooket Time Limit (sec)</label>
         <input id="timeLimit" type="number" min="5" max="300" step="5" value="20" />
       </div>
+      <div class="field wide">
+        <label for="lessonObjective">Lesson Objective (optional, for Microsoft Forms)</label>
+        <input id="lessonObjective" type="text" placeholder="e.g. Understand how the CPU executes instructions" />
+      </div>
     </div>
     <div class="actions">
       <button id="selectAll" type="button">Select all</button>
@@ -194,13 +208,23 @@
     <div class="export-bar">
       <button id="exportBlooket" type="button" class="primary">Export Blooket CSV</button>
       <button id="exportGimkit" type="button" class="primary">Export Gimkit CSV</button>
+      <button id="exportMsForms" type="button" class="primary">Export for Microsoft Forms (.docx)</button>
       <span class="spacer"></span>
     </div>
+    <div id="answerKeyPanel" class="answer-key" hidden>
+      <div class="answer-key-head">
+        <strong>Answer Key</strong>
+        <button id="copyAnswerKey" type="button" class="ghost">Copy</button>
+      </div>
+      <p id="answerKeyText" class="answer-key-text"></p>
+    </div>
+    <div id="formsNotice" class="notice" role="status"></div>
   </section>
 
   <footer id="attribution"></footer>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js" onerror="window.__docxLoadFailed = true;"></script>
 <script>
 "use strict";
 
@@ -329,6 +353,8 @@ function bindControls() {
   document.getElementById("clearAll").addEventListener("click", clearShown);
   document.getElementById("exportBlooket").addEventListener("click", exportBlooket);
   document.getElementById("exportGimkit").addEventListener("click", exportGimkit);
+  document.getElementById("exportMsForms").addEventListener("click", exportMsForms);
+  document.getElementById("copyAnswerKey").addEventListener("click", copyAnswerKey);
 }
 
 function populateKeyStages() {
@@ -516,6 +542,7 @@ function updateExportButtons() {
   const disabled = getSelected().length === 0;
   document.getElementById("exportBlooket").disabled = disabled;
   document.getElementById("exportGimkit").disabled = disabled;
+  document.getElementById("exportMsForms").disabled = disabled;
 }
 
 function getSelected() {
@@ -665,6 +692,180 @@ function downloadCsv(filename, text) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+/* ------------------------------------------------------------------ *
+ * Microsoft Forms (.docx) export
+ * ------------------------------------------------------------------ */
+/* Quick Import parses plain, single-line text only, so collapse stray
+ * internal line breaks into spaces and normalise {{}} blanks. */
+function msFormsText(value) {
+  return fixBlanks(value).replace(/\r\n|\r|\n/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function optionLetter(index) {
+  return String.fromCharCode(65 + index); // 0 -> A, 1 -> B, ...
+}
+
+/* Only plain multiple-choice questions with non-empty text options can be
+ * parsed by Microsoft Forms Quick Import (image-only options are skipped). */
+function isSupportedMsFormsQuestion(q) {
+  if (!q || !Array.isArray(q.options) || q.options.length < 2) return false;
+  if (typeof q.correctIndex !== "number" ||
+      q.correctIndex < 0 || q.correctIndex >= q.options.length) return false;
+  return q.options.every(function (opt) {
+    return typeof opt === "string" && msFormsText(opt) !== "";
+  });
+}
+
+function getQuizTitle() {
+  const unitSelect = document.getElementById("unit");
+  if (unitSelect && unitSelect.value !== "all" && unitSelect.selectedIndex >= 0) {
+    return unitSelect.options[unitSelect.selectedIndex].text;
+  }
+  return "Computing Quiz";
+}
+
+function sanitizeFilename(name) {
+  const slug = String(name).toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "computing-quiz";
+}
+
+function downloadBlob(filename, blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+async function exportMsForms() {
+  const docxLib = window.docx;
+  if (!docxLib || typeof docxLib.Document !== "function" || typeof docxLib.Packer !== "function") {
+    showFormsNotice("error",
+      "Could not load the Word export library (docx) from the CDN. Check your internet " +
+      "connection and reload the page, or use the Blooket/Gimkit CSV exports instead.");
+    return;
+  }
+
+  const chosen = getSelected();
+  if (!chosen.length) return;
+
+  const supported = [];
+  let skipped = 0;
+  chosen.forEach(function (q) {
+    if (isSupportedMsFormsQuestion(q)) supported.push(q);
+    else skipped += 1;
+  });
+
+  if (!supported.length) {
+    showFormsNotice("error",
+      "None of the selected questions can be exported — Microsoft Forms Quick Import only " +
+      "supports multiple-choice questions with text options.");
+    return;
+  }
+
+  const title = getQuizTitle();
+  const objective = (document.getElementById("lessonObjective").value || "").trim();
+
+  const Document = docxLib.Document;
+  const Packer = docxLib.Packer;
+  const Paragraph = docxLib.Paragraph;
+  const TextRun = docxLib.TextRun;
+
+  const children = [];
+  // Quiz title as plain heading text (no Word heading style).
+  children.push(new Paragraph({ children: [new TextRun({ text: msFormsText(title), bold: true, size: 32 })] }));
+  if (objective) {
+    children.push(new Paragraph({ children: [new TextRun({ text: msFormsText(objective), italics: true, size: 24 })] }));
+  }
+  children.push(new Paragraph({ text: "" }));
+
+  // Each question and option on its own plain-text line; blank line between blocks.
+  supported.forEach(function (q, i) {
+    children.push(new Paragraph({ children: [new TextRun({ text: (i + 1) + ". " + msFormsText(q.question) })] }));
+    q.options.forEach(function (opt, idx) {
+      children.push(new Paragraph({ children: [new TextRun({ text: optionLetter(idx) + ". " + msFormsText(opt) })] }));
+    });
+    children.push(new Paragraph({ text: "" }));
+  });
+
+  const doc = new Document({ sections: [{ children: children }] });
+
+  let blob;
+  try {
+    blob = await Packer.toBlob(doc);
+  } catch (err) {
+    showFormsNotice("error", "Failed to build the .docx file: " + (err && err.message ? err.message : err));
+    return;
+  }
+
+  downloadBlob(sanitizeFilename(title) + "-ms-forms.docx", blob);
+  showAnswerKey(supported);
+
+  if (skipped > 0) {
+    showFormsNotice("info",
+      skipped + " question" + (skipped === 1 ? "" : "s") + " excluded from the .docx: Microsoft " +
+      "Forms Quick Import only supports multiple-choice questions with text options.");
+  } else {
+    showFormsNotice("info", "");
+  }
+}
+
+function buildAnswerKey(questions) {
+  return questions.map(function (q, i) {
+    return (i + 1) + ": " + optionLetter(q.correctIndex);
+  }).join(" \u00b7 ");
+}
+
+function showAnswerKey(questions) {
+  document.getElementById("answerKeyText").textContent = buildAnswerKey(questions);
+  document.getElementById("answerKeyPanel").hidden = false;
+}
+
+function showFormsNotice(kind, message) {
+  const notice = document.getElementById("formsNotice");
+  if (!message) {
+    notice.textContent = "";
+    notice.className = "notice";
+    return;
+  }
+  notice.textContent = message;
+  notice.className = "notice show " + kind;
+}
+
+function copyAnswerKey() {
+  const text = document.getElementById("answerKeyText").textContent;
+  if (!text) return;
+  const done = function () { flashCopyButton("Copied"); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text, done); });
+  } else {
+    fallbackCopy(text, done);
+  }
+}
+
+function fallbackCopy(text, done) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  try { document.execCommand("copy"); done(); } catch (e) { /* clipboard unavailable */ }
+  document.body.removeChild(area);
+}
+
+function flashCopyButton(label) {
+  const btn = document.getElementById("copyAnswerKey");
+  const original = btn.textContent;
+  btn.textContent = label;
+  setTimeout(function () { btn.textContent = original; }, 1200);
 }
 
 /* ------------------------------------------------------------------ *
